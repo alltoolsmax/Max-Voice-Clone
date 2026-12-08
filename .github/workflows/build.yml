@@ -1,0 +1,192 @@
+name: Build installers
+
+on:
+  # Only for a release (a version tag on master) or when started by hand: never on every push or pull request.
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # GitHub's standard runners have 4 cores (3 on Apple Silicon); the scripts default to 6 jobs.
+  CARGO_BUILD_JOBS: "4"
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            kind: windows
+          # 22.04 (glibc 2.35) so the AppImage also runs on older distributions.
+          - name: Linux x64
+            os: ubuntu-22.04
+            kind: linux
+          - name: macOS Apple Silicon
+            os: macos-latest
+            kind: macos
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.kind == 'macos' && 'aarch64-apple-darwin' || '' }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
+
+      - name: uv
+        uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Linux build dependencies
+        if: matrix.kind == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev file
+
+      - name: Signing key
+        shell: bash
+        env:
+          KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "CARGO_PACKAGER_SIGN_PRIVATE_KEY=$KEY" >> "$GITHUB_ENV"
+            echo "CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "No signing key: the installers are not signed for updates."
+          fi
+
+      - name: Build (Windows)
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: ./scripts/build/build-win.ps1 -Format setup
+
+      - name: Build (Linux)
+        if: matrix.kind == 'linux'
+        run: ./scripts/build/build-linux.sh
+
+      - name: Build (macOS)
+        if: matrix.kind == 'macos'
+        run: ./scripts/build/build-mac.sh --formats app,dmg
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.msi
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.dmg
+            dist/*.app.tar.gz
+            dist/*.sig
+
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the tag matches the app version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/desktop/Cargo.toml | head -n1)"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match crates/desktop/Cargo.toml version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installers-*
+          path: out
+          merge-multiple: true
+
+      - name: Release notes, update manifest and checksums
+        run: |
+          awk -v v="## $VERSION" '$0 == v {on = 1; next} on && /^## / {exit} on {print}' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "See CHANGELOG.md." > notes.md; fi
+          link() {
+            f="$(cd out && ls $2 2>/dev/null | head -n1)"
+            if [ -n "$f" ]; then echo "[$1](https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$f)"; else echo "-"; fi
+          }
+          {
+            echo "## Downloads"
+            echo
+            echo "| Windows | Linux | macOS |"
+            echo "| :---: | :---: | :---: |"
+            echo "| $(link setup.exe '*_x64-setup.exe') | $(link .AppImage '*_x86_64.AppImage') · $(link .deb '*_amd64.deb') | $(link .dmg '*_aarch64.dmg') |"
+            echo "| x64 | x64; .deb for Debian and Ubuntu | Apple Silicon |"
+            echo
+            echo "## What's new"
+            echo
+            cat notes.md
+          } > release.md
+          cd out
+          if [ -f "Max Voice Clone.app.tar.gz" ]; then
+            mv "Max Voice Clone.app.tar.gz" "MaxVoiceClone_${VERSION}_aarch64.app.tar.gz"
+            mv "Max Voice Clone.app.tar.gz.sig" "MaxVoiceClone_${VERSION}_aarch64.app.tar.gz.sig" 2>/dev/null || true
+          fi
+          for f in *.dmg; do [ -f "$f" ] && [ "$f" != "${f// /}" ] && mv "$f" "${f// /}"; done
+          for f in *.dmg.sig; do [ -f "$f" ] && [ "$f" != "${f// /}" ] && mv "$f" "${f// /}"; done
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          # One manifest entry: <os>-<arch>, a file
+          # pattern and the updater's format for it.
+          entry() {
+            f="$(ls $2 2>/dev/null | head -n1)"
+            if [ -z "$f" ] || [ ! -f "$f.sig" ]; then
+              echo "::warning::No signed $2: $1 gets no automatic update."
+              return
+            fi
+            jq -n --arg k "$1" --arg url "$base/$f" --arg sig "$(cat "$f.sig")" --arg fmt "$3" \
+              '{($k): {url: $url, signature: $sig, format: $fmt}}'
+          }
+          {
+            entry windows-x86_64 '*_x64-setup.exe' nsis   # an Inno Setup .exe: the updater runs it with its args
+            entry linux-x86_64 '*_x86_64.AppImage' appimage
+            entry macos-aarch64 '*_aarch64.app.tar.gz' app
+          } | jq -s 'add // {}' > ../platforms.json
+          jq -n --arg v "$VERSION" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile n ../notes.md \
+            --slurpfile p ../platforms.json '{version: $v, notes: $n, pub_date: $d, platforms: $p[0]}' > latest.json
+          # The updater reads each signature from latest.json, so the .sig files are not published.
+          rm -f ./*.sig
+          sha256sum -- * > SHA256SUMS.txt
+          jq . latest.json
+          ls -l
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" out/* --clobber
+          else
+            # A full release, not a pre-release: the updater reads releases/latest, which skips pre-releases.
+            gh release create "$GITHUB_REF_NAME" out/* --latest --title "$GITHUB_REF_NAME" --notes-file release.md
+          fi

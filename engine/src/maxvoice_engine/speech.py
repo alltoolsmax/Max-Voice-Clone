@@ -1,0 +1,219 @@
+"""Client of the speech worker (Whisper, NLLB-200, Hybrid Demucs, Inworld Voice Isolator); its requests run one at a
+time in a queue."""
+
+from __future__ import annotations
+
+import logging
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from .i18n import t
+from .registry import EngineError
+from .workerproc import WorkerCancelled, WorkerClient, WorkerDied, WorkerError, child_env, isolated
+
+log = logging.getLogger("maxvoice.speech")
+
+WORKER = Path(__file__).absolute().parent / "speech_worker.py"
+ASR_MODEL = "turbo"
+TRANSLATE_BEAMS = 5  # measured: 4 -> 5 costs about 5 % more time
+START_TIMEOUT_S = 120.0
+OP_TIMEOUT_S = 900.0
+SEPARATOR_FILE = Path("demucs") / "hdemucs_high_trained.pt"
+ASR_FILE = Path("whisper") / "large-v3-turbo.pt"
+DENOISE_FILES = (
+    Path("voice-isolator") / "denoiser.safetensors",
+    Path("voice-isolator") / "denoiser_realtime.safetensors",
+)
+
+
+def separator_path(data_root: str | Path) -> Path:
+    return Path(data_root) / "runtime" / "models" / SEPARATOR_FILE
+
+
+def asr_path(data_root: str | Path) -> Path:
+    return Path(data_root) / "runtime" / "models" / ASR_FILE
+
+
+def denoiser_path(data_root: str | Path) -> Path | None:
+    models = Path(data_root) / "runtime" / "models"
+    return next((models / f for f in DENOISE_FILES if (models / f).is_file()), None)
+
+
+class Cancelled(Exception):
+    pass
+
+
+class SpeechError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+    def engine_error(self) -> EngineError:
+        if self.code in ("no_memory", "no_vram"):
+            return EngineError("no_memory", self.message)
+        if self.code in ("model_missing", "bad_request"):
+            return EngineError("not_ready" if self.code == "model_missing" else self.code, self.message)
+        return EngineError("internal", t("speech.unprocessable"), self.message)
+
+
+Progress = Callable[[str, float], None]
+
+
+class SpeechWorker:
+    def __init__(self, models_root: str | Path, allow_cuda: bool) -> None:
+        self.models_root = models_root
+        self.allow_cuda = allow_cuda
+        env = child_env(TRANSFORMERS_OFFLINE="1", HF_HUB_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
+        # -I: do not put the script directory (engine modules such as config.py) on sys.path.
+        self.client = WorkerClient(
+            "speech",
+            [sys.executable, *isolated(), WORKER, "--models-root", models_root],
+            env,
+            start_timeout=START_TIMEOUT_S,
+        )
+        # Background separations (a Redub preload) that release_gpu may stop.
+        self.background_tags: set[str] = set()
+
+    @property
+    def last_error(self) -> str | None:
+        return self.client.last_error
+
+    def alive(self) -> bool:
+        return self.client.alive()
+
+    async def request(
+        self,
+        op: str,
+        params: dict[str, Any] | None = None,
+        progress: Progress | None = None,
+        timeout: float = OP_TIMEOUT_S,
+        start: bool = True,
+    ) -> dict[str, Any]:
+        """Cancel by cancelling the awaiting task."""
+        params = dict(params or {})
+        params.setdefault("allow_cuda", self.allow_cuda)
+        cb = None
+        if progress is not None:
+
+            def cb(p: dict[str, Any]) -> None:
+                progress(str(p.get("stage")), float(p.get("pct", 0.0)))
+
+        try:
+            return await self.client.call(op, params, cb, timeout=timeout, start=start)
+        except WorkerCancelled:
+            raise Cancelled from None
+        except WorkerError as exc:
+            raise SpeechError(exc.code, exc.message) from None
+        except WorkerDied as exc:
+            log.error("the speech worker keeps crashing: %s", exc)
+            raise SpeechError("internal", t("speech.keeps_stopping")) from None
+
+    async def prepare(self) -> dict[str, Any]:
+        return await self.request("load_asr", {"model": ASR_MODEL})
+
+    async def transcribe(self, audio_npy: str, language: str | None, progress: Progress | None) -> dict[str, Any]:
+        return await self.request(
+            "transcribe", {"audio": audio_npy, "language": language, "model": ASR_MODEL}, progress
+        )
+
+    async def detect_language(
+        self, audio_npy: str | Path, windows: list[list[float]], allow_cuda: bool | None = None
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"audio": audio_npy, "windows": windows, "model": ASR_MODEL}
+        if allow_cuda is not None:
+            params["allow_cuda"] = bool(allow_cuda) and self.allow_cuda
+        return await self.request("detect_language", params)
+
+    async def translate(
+        self,
+        texts: list[str],
+        src: str,
+        progress: Progress | None,
+        tgt: str = "eng_Latn",
+        translator: str | None = None,
+        gaps: list[float] | None = None,
+    ) -> dict[str, Any]:
+        """With ``gaps`` (seconds of silence between text i and i+1) the segments of one sentence are translated
+        together and the translation is cut back into them."""
+        params: dict[str, Any] = {
+            "texts": texts,
+            "src": src,
+            "tgt": tgt,
+            "num_beams": TRANSLATE_BEAMS,
+            "translator": translator,
+        }
+        if gaps is not None:
+            params.update(join=True, gaps=gaps)
+        return await self.request("translate", params, progress)
+
+    async def separate_vocals(
+        self,
+        audio_npy: str | Path,
+        out_npy: str | Path,
+        seconds: float,
+        progress: Progress | None,
+        allow_cuda: bool | None = None,
+        background_out: str | Path | None = None,
+        tag: str | None = None,
+    ) -> dict[str, Any]:
+        """``tag`` marks a background run that ``release_gpu`` may stop while the tag is in ``background_tags``."""
+        params: dict[str, Any] = {"audio": audio_npy, "out": out_npy}
+        if background_out:
+            params["background_out"] = background_out
+        if tag:
+            params["tag"] = tag
+        if allow_cuda is not None:
+            params["allow_cuda"] = bool(allow_cuda) and self.allow_cuda
+        return await self.request("separate_vocals", params, progress, timeout=OP_TIMEOUT_S + 3.0 * seconds)
+
+    async def denoise(self, audio: str | Path, out: str | Path, seconds: float, gpu: str | None) -> dict[str, Any]:
+        """``gpu`` "cuda" or "mps", or None for the CPU; on a CPU the realtime checkpoint takes about 3 s a second."""
+        params = {"audio": audio, "out": out, "gpu": gpu}
+        return await self.request("denoise", params, timeout=OP_TIMEOUT_S + 6.0 * seconds)
+
+    async def release_gpu(self) -> None:
+        """A running background preload is asked to stop first, so the caller does not wait for it."""
+        if not self.alive():
+            return
+        self.client.cancel_current("load_asr")
+        self.client.cancel_current("separate_vocals", lambda msg: msg.get("tag") in self.background_tags)
+        try:
+            await self.request("release_gpu", timeout=120.0, start=False)
+        except (SpeechError, Cancelled):
+            log.exception("could not release the speech worker's GPU memory")
+
+    async def status(self) -> dict[str, Any] | None:
+        if not self.alive():
+            return None
+        try:
+            return await self.request("status", timeout=30.0, start=False)
+        except (SpeechError, Cancelled):
+            return None
+
+    async def stop(self) -> None:
+        await self.client.stop()
+
+
+_WORKER: SpeechWorker | None = None
+
+
+def get(runtime: dict[str, Any], data_root: str | Path) -> SpeechWorker:
+    global _WORKER
+    if _WORKER is None:
+        from . import config
+
+        _WORKER = SpeechWorker(Path(data_root) / "runtime" / "models", config.backend(runtime) == "cuda")
+    return _WORKER
+
+
+async def yield_gpu() -> None:
+    if _WORKER is not None:
+        await _WORKER.release_gpu()
+
+
+async def shutdown() -> None:
+    if _WORKER is not None:
+        await _WORKER.stop()
