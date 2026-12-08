@@ -44,7 +44,7 @@
 
 name = "maxvoice"
 product-name = "Max Voice Clone"
-version = "0.10.1" # keep equal to crates/desktop/Cargo.toml (the build scripts check it)
+version = "0.10.2" # keep equal to crates/desktop/Cargo.toml (the build scripts check it)
 identifier = "net.mrhuynh.maxvoiceclone"
 description = "Nhân bản giọng nói của bạn và đọc mọi văn bản bằng giọng đó"
 long-description = """\

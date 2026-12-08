@@ -1,6 +1,6 @@
 [package]
 name = "maxvoice-server"
-version = "0.10.1"
+version = "0.10.2"
 edition = "2024"
 description = "Max Voice Clone local HTTP API, without the window"
 license = "PolyForm-Noncommercial-1.0.0"

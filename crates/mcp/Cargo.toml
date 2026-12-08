@@ -1,6 +1,6 @@
 [package]
 name = "maxvoice-mcp"
-version = "0.10.1"
+version = "0.10.2"
 edition = "2024"
 description = "MCP server for Max Voice Clone, a client of its local HTTP API"
 license = "PolyForm-Noncommercial-1.0.0"
