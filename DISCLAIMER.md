@@ -79,13 +79,17 @@ Every file of generated speech the app makes carries an inaudible watermark (Res
 ## 6. Data
 
 - The app runs on your computer. Your recordings, your voice models and the generated speech stay in the app's data
-  folder on your computer and are **not uploaded** by the app. There is no account and no telemetry.
+  folder on your computer and are **not uploaded** by the app. There is no account.
 - Setup downloads the toolchains, the Python packages and the models from their public sources (for example GitHub,
   PyPI, Hugging Face and ModelScope). Those services see the download requests, under their own terms. After setup the
   app works offline.
-- An installed app asks GitHub once per launch whether a newer version exists (it downloads `latest.json` from the
-  project's releases; nothing about you or your data is sent). An update is downloaded only when you choose
-  **Update**. Set `"check_updates": false` in `settings.json` in the data folder to turn the check off.
+- While the app is open it tells the publisher's server (`active.mrhuynh.net`) once at start and then every 30
+  minutes that it is in use, and asks it whether a newer version exists. It sends only a code made from your
+  computer's machine id with a one-way hash (it cannot be turned back into the id), the app version and the system
+  (Windows, macOS or Linux). Nothing about you, your files or your voices is sent. The publisher uses it to count the
+  computers that installed the app and those that use it. An update is downloaded only when you choose **Update**,
+  and installed only when its SHA-256 matches the published one. Set `"check_updates": false` in `settings.json` in
+  the data folder to turn the update check off.
 - To remove a voice, delete it in the app (**Voices**), or delete its folder in the data folder (see
   `docs/architecture.md`). Delete the data folder to remove everything the app made.
 

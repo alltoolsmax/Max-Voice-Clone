@@ -1,22 +1,27 @@
 use crate::i18n::{Lang, t, tf};
+use cargo_packager_updater::reqwest;
 use cargo_packager_updater::semver::Version;
-use cargo_packager_updater::{Config, Update, UpdaterBuilder, WindowsConfig, WindowsUpdateInstallMode, reqwest};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// GitHub serves the latest non-pre-release's asset at this address.
-const ENDPOINT: &str = "https://github.com/alltoolsmax/Max-Voice-Clone/releases/latest/download/latest.json";
+// Updates come from the shared administration server (`admin.rs`, as for the author's other apps): it answers
+// `/v1/app/version` with the published version, the installer's address, its SHA-256 and size. The installer is
+// downloaded, checked against that SHA-256, and run quietly when the app closes (Windows). The history of
+// versions is read from the GitHub releases.
 const RELEASES_API: &str = "https://api.github.com/repos/alltoolsmax/Max-Voice-Clone/releases?per_page=100";
+const RELEASE_BASE: &str = "https://github.com/alltoolsmax/Max-Voice-Clone/releases";
 const TRANSLATED_CHANGELOG: &str = "https://raw.githubusercontent.com/alltoolsmax/Max-Voice-Clone/master/docs/changelog/CHANGELOG_";
 /// The first version whose notes are translated.
 const TRANSLATED_FROM: &str = "0.10.0";
-/// 0.2.0 is the first release with signed installers and a `latest.json`.
-pub const OLDEST: &str = "0.2.0";
-/// Public half of the release workflow's signing key (`cargo packager signer generate`).
-const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ5RTBDMENBNjhDNkQ0MTUKUldRVjFNWm95c0RnMlNRSXdyc0NFd3BFTlYrcGdmb1BjMG5aQy8vZXBza2hpVWcrREsxYzVOQjAK";
+/// The first Max Voice Clone version.
+pub const OLDEST: &str = "0.10.1";
+/// A larger installer is refused.
+const MAX_PACKAGE: u64 = 1 << 30;
 
 /// A sentence for the screen, or a technical text for the log only.
 #[derive(Debug)]
@@ -32,7 +37,7 @@ fn log(e: impl std::fmt::Display) -> Failure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Auto,
-    /// A .deb or a loose binary: only point at the download page.
+    /// Only point at the download page (macOS, Linux: their installers are downloaded by hand).
     Manual,
     /// A build from a repo checkout.
     Never,
@@ -42,41 +47,19 @@ pub fn kind() -> Kind {
     if crate::engine::find_resources().is_some_and(|r| r.join("crates").join("desktop").join("Cargo.toml").is_file()) {
         return Kind::Never;
     }
-    if cfg!(target_os = "linux") {
-        return if std::env::var_os("APPIMAGE").is_some() { Kind::Auto } else { Kind::Manual };
-    }
-    if cfg!(target_os = "macos") {
-        return if app_bundle().is_some() { Kind::Auto } else { Kind::Manual };
-    }
-    Kind::Auto
-}
-
-fn app_bundle() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    exe.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(PathBuf::from)
+    if cfg!(windows) { Kind::Auto } else { Kind::Manual }
 }
 
 pub fn release_page(version: &str) -> String {
-    format!("https://github.com/alltoolsmax/Max-Voice-Clone/releases/tag/v{version}")
+    format!("{RELEASE_BASE}/tag/v{version}")
 }
 
-fn manifest(version: &str) -> String {
-    format!("https://github.com/alltoolsmax/Max-Voice-Clone/releases/download/v{version}/latest.json")
-}
-
-fn config(relaunch: bool) -> Config {
-    config_at(ENDPOINT, relaunch)
-}
-
-fn config_at(endpoint: &str, relaunch: bool) -> Config {
-    // The updater passes nothing of its own with BasicUi; these are Inno Setup's options for a quiet install.
-    let mut args: Vec<String> = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"].map(String::from).to_vec();
-    if relaunch {
-        args.push("/RELAUNCH=1".into());
-    }
-    let windows = WindowsConfig { install_mode: Some(WindowsUpdateInstallMode::BasicUi), installer_args: Some(args) };
-    let endpoint = endpoint.parse().unwrap_or_else(|_| ENDPOINT.parse().expect("valid endpoint"));
-    Config { endpoints: vec![endpoint], pubkey: PUBKEY.into(), windows: Some(windows) }
+/// What `/v1/app/version` publishes, or a GitHub release's Windows installer.
+#[derive(Clone, Debug)]
+struct Package {
+    url: String,
+    sha256: String,
+    size: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -86,14 +69,14 @@ pub struct Found {
     /// The notes as the release has them, before [`in_app_language`].
     english: Option<String>,
     /// `None` only in a headless scene ([`Found::preview`]).
-    update: Option<Update>,
+    package: Option<Package>,
 }
 
 impl Found {
     /// Shows like a real one but cannot be downloaded.
     pub fn preview(version: &str, notes: Option<&str>) -> Self {
         let notes = notes.map(str::to_owned);
-        Found { version: version.to_owned(), english: notes.clone(), notes, update: None }
+        Found { version: version.to_owned(), english: notes.clone(), notes, package: None }
     }
 }
 
@@ -249,18 +232,6 @@ fn in_app_language<'a>(notes: impl IntoIterator<Item = (&'a str, &'a mut String)
     }
 }
 
-fn found(update: Update) -> Found {
-    let english = update.body.clone().unwrap_or_default();
-    let mut notes = english.clone();
-    in_app_language([(update.version.as_str(), &mut notes)]);
-    Found {
-        version: update.version.clone(),
-        notes: Some(notes).filter(|n| !n.is_empty()),
-        english: Some(english).filter(|n| !n.is_empty()),
-        update: Some(update),
-    }
-}
-
 fn listed(list: Vec<ApiRelease>) -> Vec<Release> {
     let oldest = Version::parse(OLDEST).expect("valid OLDEST");
     let mut out: Vec<(Version, Release)> = list
@@ -278,70 +249,166 @@ fn listed(list: Vec<ApiRelease>) -> Vec<Release> {
     out.into_iter().map(|(_, r)| r).collect()
 }
 
-/// Blocking. The installed version itself is refused.
-pub fn fetch(version: &str) -> Result<Found, Failure> {
-    let current = current().map_err(Failure::Log)?;
-    let builder = UpdaterBuilder::new(current, config_at(&manifest(version), false))
-        // reqwest counts this against the whole download body: 215 MB needs ~30 min on a 1 Mbit/s link
-        .timeout(Duration::from_secs(30 * 60))
-        .version_comparator(|current, release| release.version != current);
-    let update = builder.build().map_err(log)?.check().map_err(log)?;
-    let update = update.ok_or_else(|| Failure::Said(tf("update.same_version", &[("version", &version)])))?;
-    Ok(found(update))
+fn found(version: String, notes: String, package: Package) -> Found {
+    let english = notes;
+    let mut notes = english.clone();
+    in_app_language([(version.as_str(), &mut notes)]);
+    Found {
+        version,
+        notes: Some(notes).filter(|n| !n.is_empty()),
+        english: Some(english).filter(|n| !n.is_empty()),
+        package: Some(package),
+    }
 }
 
-/// Blocking. `Ok(None)`: this is the newest.
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct ServerVersion {
+    ok: Option<bool>,
+    message: String,
+    version: String,
+    url: String,
+    sha256: String,
+    size: u64,
+    notes: String,
+}
+
+fn valid_sha(sha: &str) -> bool {
+    sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Blocking. `Ok(None)`: this is the newest, or nothing is published yet.
 pub fn check() -> Result<Option<Found>, Failure> {
-    let builder = UpdaterBuilder::new(current().map_err(Failure::Log)?, config(false)).timeout(Duration::from_secs(30));
-    let update = builder.build().map_err(log)?.check().map_err(log)?;
-    Ok(update.map(found))
+    let Some(server) = crate::admin::server() else { return Ok(None) };
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let url = format!(
+        "{server}/v1/app/version?os={}&arch={}&v={}&m={}&t={millis}",
+        crate::admin::os(),
+        crate::admin::arch(),
+        env!("CARGO_PKG_VERSION"),
+        crate::admin::machine()
+    );
+    let response = client().map_err(log)?.get(url).send().map_err(log)?;
+    let status = response.status();
+    if status.as_u16() == 404 {
+        return Ok(None); // nothing published for this product yet
+    }
+    if !status.is_success() {
+        return Err(Failure::Log(format!("the update server answered HTTP {status}")));
+    }
+    let v: ServerVersion = response.json().map_err(log)?;
+    if v.ok == Some(false) {
+        return Err(Failure::Log(format!("the update server refused: {}", v.message)));
+    }
+    let version = v.version.trim().trim_start_matches('v').to_owned();
+    if version.is_empty() || v.url.is_empty() || compare(&version) != std::cmp::Ordering::Greater {
+        return Ok(None);
+    }
+    let sha = v.sha256.trim().to_ascii_lowercase();
+    if !v.url.starts_with("https://") || !valid_sha(&sha) || v.size == 0 || v.size > MAX_PACKAGE {
+        return Err(Failure::Log("the update server sent no https address, SHA-256 or size".into()));
+    }
+    Ok(Some(found(version, v.notes, Package { url: v.url, sha256: sha, size: v.size })))
 }
 
-static READY: Mutex<Option<(Update, Vec<u8>)>> = Mutex::new(None);
+/// Blocking. A version from the list (also an older one): its GitHub release's Windows installer, checked against
+/// the release's SHA256SUMS.txt. The installed version itself is refused.
+pub fn fetch(version: &str) -> Result<Found, Failure> {
+    if compare(version) == std::cmp::Ordering::Equal {
+        return Err(Failure::Said(tf("update.same_version", &[("version", &version)])));
+    }
+    if !cfg!(windows) {
+        return Err(Failure::Log("only the Windows installer can be installed from the app".into()));
+    }
+    let name = format!("MaxVoiceClone_{version}_x64-setup.exe");
+    let base = format!("{RELEASE_BASE}/download/v{version}/");
+    let sums = client().map_err(log)?.get(format!("{base}SHA256SUMS.txt")).send().map_err(log)?;
+    if !sums.status().is_success() {
+        return Err(Failure::Log(format!("SHA256SUMS.txt of v{version}: HTTP {}", sums.status())));
+    }
+    let sums = sums.text().map_err(log)?;
+    let sha = sums
+        .lines()
+        .find_map(|l| {
+            let (sha, file) = l.split_once(char::is_whitespace)?;
+            (file.trim().trim_start_matches('*') == name).then(|| sha.trim().to_ascii_lowercase())
+        })
+        .filter(|s| valid_sha(s))
+        .ok_or_else(|| Failure::Log(format!("{name} is not in SHA256SUMS.txt of v{version}")))?;
+    let notes = releases().ok().and_then(|l| l.into_iter().find(|r| r.version == version)).map(|r| r.english).unwrap_or_default();
+    Ok(found(version.to_owned(), notes, Package { url: format!("{base}{name}"), sha256: sha, size: 0 }))
+}
+
+static READY: Mutex<Option<PathBuf>> = Mutex::new(None);
 static RELAUNCH: AtomicBool = AtomicBool::new(false);
 
-/// Blocking. `progress` gets the bytes received so far and the size when known.
+/// Blocking. `progress` gets the bytes received so far and the size when known. The installer is kept in the
+/// temp folder only when its SHA-256 is the published one.
 pub fn download(found: &Found, progress: impl Fn(u64, Option<u64>)) -> Result<(), Failure> {
-    let update = found.update.as_ref().ok_or_else(|| Failure::Said(t("update.preview")))?;
-    let got = std::sync::atomic::AtomicU64::new(0);
-    let bytes = update
-        .download_extended(|n, total| progress(got.fetch_add(n as u64, Ordering::Relaxed) + n as u64, total), || {})
+    let package = found.package.as_ref().ok_or_else(|| Failure::Said(t("update.preview")))?;
+    let client = reqwest::blocking::Client::builder()
+        // A whole installer on a slow link: 40 MB needs ~6 min at 1 Mbit/s.
+        .timeout(Duration::from_secs(30 * 60))
+        .user_agent(concat!("maxvoice/", env!("CARGO_PKG_VERSION")))
+        .build()
         .map_err(log)?;
-    *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some((update.clone(), bytes));
+    let mut response = client.get(&package.url).send().map_err(log)?;
+    if !response.status().is_success() {
+        return Err(Failure::Log(format!("the installer download answered HTTP {}", response.status())));
+    }
+    let total = response.content_length().or((package.size > 0).then_some(package.size));
+    let path = std::env::temp_dir().join(format!("MaxVoiceClone_{}_setup.exe", found.version));
+    let mut file = std::fs::File::create(&path).map_err(log)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut got = 0u64;
+    loop {
+        let n = response.read(&mut buf).map_err(log)?;
+        if n == 0 {
+            break;
+        }
+        got += n as u64;
+        if got > MAX_PACKAGE {
+            return Err(Failure::Log("the installer is larger than 1 GB".into()));
+        }
+        hasher.update(&buf[..n]);
+        file.write_all(&buf[..n]).map_err(log)?;
+        progress(got, total);
+    }
+    file.flush().map_err(log)?;
+    drop(file);
+    let sha = crate::admin::hex(&hasher.finalize());
+    if sha != package.sha256 {
+        let _ = std::fs::remove_file(&path);
+        return Err(Failure::Log(format!("the installer's SHA-256 is {sha}, the server published {}", package.sha256)));
+    }
+    *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
     Ok(())
 }
 
 pub fn discard_pending() {
-    READY.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(path) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 pub fn relaunch_after_install() {
     RELAUNCH.store(true, Ordering::Relaxed);
 }
 
-/// On Windows the installer takes over and this process ends here.
+/// Runs the checked installer quietly (Inno Setup waits for this app to end), on the way out of the app.
 pub fn install_pending() {
-    let Some((mut update, bytes)) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
-    let relaunch = RELAUNCH.load(Ordering::Relaxed);
-    update.config = config(relaunch);
-    let new_version = update.version.clone();
-    if let Err(e) = update.install(bytes) {
-        eprintln!("maxvoice: the update could not be installed: {e}");
-        return;
+    let Some(path) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let mut args = vec!["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
+    if RELAUNCH.load(Ordering::Relaxed) {
+        args.push("/RELAUNCH=1");
     }
-    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from).map(|path| rename_appimage(path, &new_version));
-    if relaunch {
-        let started = if cfg!(target_os = "macos") {
-            app_bundle().map(|app| std::process::Command::new("open").arg("-n").arg(app).spawn())
-        } else {
-            appimage.map(|image| std::process::Command::new(image).spawn())
-        };
-        if let Some(Err(e)) = started {
-            eprintln!("maxvoice: the updated app could not be started: {e}");
-        }
+    if let Err(e) = std::process::Command::new(&path).args(&args).spawn() {
+        eprintln!("maxvoice: the update could not be installed: {e}");
     }
 }
 
+#[allow(dead_code)]
 /// A name carrying the old version (as downloaded) changes to the new one; any other name stays.
 fn rename_appimage(path: PathBuf, new_version: &str) -> PathBuf {
     let old = format!("_{}_", env!("CARGO_PKG_VERSION"));

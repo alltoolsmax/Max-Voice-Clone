@@ -2431,6 +2431,7 @@ dependencies = [
  "rune",
  "serde",
  "serde_json",
+ "sha2",
  "sys-locale",
  "tokio",
  "toml 0.8.23",

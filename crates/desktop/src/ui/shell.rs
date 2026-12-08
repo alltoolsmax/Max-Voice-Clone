@@ -188,6 +188,57 @@ pub fn brand_mark(s: &AppState, size: f32) -> El {
     }
 }
 
+/// The logo with a neon light running around it: a soft breathing ring, and lights that come on one after
+/// another along its edge (opacity loops only, so it costs a few small layers, not a redraw of the header).
+pub fn brand_neon(s: &AppState, p: Palette, size: f32) -> El {
+    const RING: rune::Cycle = rune::Cycle {
+        period: 3.0,
+        phase: 0.0,
+        stops: &[(0.0, 0.35), (0.5, 1.0), (1.0, 0.35)],
+        still: 0.7,
+        fps: 24.0,
+    };
+    const STOPS: &[(f32, f32)] = &[(0.0, 1.0), (0.12, 0.55), (0.3, 0.12), (0.85, 0.0), (1.0, 1.0)];
+    const LIGHTS: usize = 16;
+    let pad = 5.0;
+    let box_w = size + 2.0 * pad;
+    let colors = [p.accent, rune::oklcha(0.72, 0.17, 300.0, 1.0), rune::oklcha(0.72, 0.2, 345.0, 1.0)];
+    let mut root = el().key("brand-neon").size(box_w, box_w).a11y_hidden().child(
+        el().key("brand-ring")
+            .pin(Some(1.0), Some(1.0), Some(1.0), Some(1.0))
+            .radius(box_w * 0.3)
+            .inert()
+            .border(1.5, p.accent.alpha(0.85))
+            .shadow(0.0, 10.0, p.accent.alpha(0.55))
+            .cycle(RING),
+    );
+    // Points along the ring's edge, clockwise from the top-left corner.
+    let side = box_w - 4.0;
+    for i in 0..LIGHTS {
+        let t = i as f32 / LIGHTS as f32;
+        let d = t * 4.0;
+        let (x, y) = match d as u32 {
+            0 => (d * side, 0.0),
+            1 => (side, (d - 1.0) * side),
+            2 => ((3.0 - d) * side, side),
+            _ => (0.0, (4.0 - d) * side),
+        };
+        let c = colors[i * colors.len() / LIGHTS];
+        let cycle = rune::Cycle { period: 2.4, phase: -t, stops: STOPS, still: 0.0, fps: 30.0 };
+        root = root.child(
+            el().key(format!("brand-light-{i}"))
+                .size(4.0, 4.0)
+                .absolute(x, y)
+                .radius(2.0)
+                .inert()
+                .fill(c)
+                .shadow(0.0, 8.0, c.alpha(0.9))
+                .cycle(cycle),
+        );
+    }
+    root.child(brand_mark(s, size).absolute(pad, pad))
+}
+
 /// Headless runs must not start processes or open audio; `--realtime` runs for real (demo recordings).
 pub fn headless_run() -> bool {
     let mut args = std::env::args();
@@ -886,7 +937,7 @@ struct HeaderFit {
 }
 
 fn header(s: &AppState, p: Palette, insets: ChromeInsets, fit: HeaderFit) -> El {
-    let mark = brand_mark(s, 32.0);
+    let mark = brand_neon(s, p, 30.0);
     let brand = row()
         .key("brand")
         .gap(10.0)
@@ -894,7 +945,6 @@ fn header(s: &AppState, p: Palette, insets: ChromeInsets, fit: HeaderFit) -> El 
         .window_drag()
         .child(mark)
         .child(text("Max Voice Clone").font(ty::TITLE).color(p.text))
-        .child(text("0979.007.367").font(ty::LABEL).color(p.accent))
         .child(super::update::version_button(s, p));
     let right = row()
         .key("right")
@@ -1034,14 +1084,25 @@ fn sidebar(s: &AppState, p: Palette) -> El {
         .child(nav_item(p, "nav-about", &icons::HELP, t("nav.about"), false, None, |s: &mut AppState, _tx: &mut Tx| {
             super::update::open_dialog(s, None)
         }));
-    let footer = col()
+    let footer = row()
         .key("nav-footer")
-        .w_full()
-        .px(20.0)
-        .pb(14.0)
-        .gap(2.0)
-        .child(text(t("nav.by")).font(ty::CAPTION).color(p.text_faint))
-        .child(text("Zalo 0979 007 367 · mrhuynh.net").font(ty::CAPTION).color(p.accent));
+        .role("link")
+        .label("By Mr. Huỳnh · Zalo")
+        .help("https://zalo.me/0979007367")
+        .focusable(true)
+        .mx(12.0)
+        .mb(12.0)
+        .px(8.0)
+        .py(6.0)
+        .gap(6.0)
+        .center_y()
+        .radius(radius::CONTROL)
+        .hover(p.glass_hover)
+        .on_press_tx(|_s: &mut AppState, tx: &mut Tx| {
+            let _ = tx.open_url("https://zalo.me/0979007367");
+        })
+        .child(text("By").font(ty::CAPTION).color(p.text_faint).a11y_hidden())
+        .child(text("Mr. Huỳnh").font(ty::LABEL).color(p.accent).a11y_hidden());
     col()
         .key("sidebar")
         .w(SIDEBAR_W)

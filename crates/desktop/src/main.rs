@@ -1,5 +1,6 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+mod admin;
 mod audio;
 #[cfg(target_os = "linux")]
 mod desktop;
@@ -134,6 +135,8 @@ fn main() {
         }
         #[cfg(windows)]
         engine::hold_app_mutex();
+        // Counted on the shared administration page: installed and open computers.
+        admin::start_pings();
     }
     let saved = ui::onboarding::setting(i18n::SAVED_KEY);
     // Snapshots stay English unless MAXVOICE_LANG asks for another language.

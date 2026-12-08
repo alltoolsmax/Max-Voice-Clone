@@ -2018,8 +2018,10 @@ fn mode_block(s: &AppState, p: Palette) -> El {
         .w_full()
         .gap(8.0)
         .child(text(t("redub.mode")).font(ty::TITLE).color(p.text))
+        // Two modes a row, so the titles and their lines stay readable on a narrow window.
         .child(
             row()
+                .key("mode-row-1")
                 .w_full()
                 .gap(10.0)
                 .child(mode_card(
@@ -2037,7 +2039,13 @@ fn mode_block(s: &AppState, p: Palette) -> El {
                     &t("redub.mode_convert_sub"),
                     m == RedubMode::Convert,
                     RedubMode::Convert,
-                ))
+                )),
+        )
+        .child(
+            row()
+                .key("mode-row-2")
+                .w_full()
+                .gap(10.0)
                 .child(mode_card(
                     p,
                     "mode-respeak",

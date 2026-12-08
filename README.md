@@ -27,7 +27,7 @@ Mọi thứ chạy trên máy của bạn: bản ghi âm, mô hình giọng và 
 | **Lồng tiếng video** | Dịch và lồng tiếng video bằng giọng của bạn, giữ nguyên nhạc nền và hiệu ứng. |
 | **Giọng bản xứ** | Đọc tiếng Anh không bị lơ lớ dù bạn thu mẫu bằng tiếng Việt. |
 | **API và MCP** | Cho phép phần mềm khác và trợ lý AI (Claude…) dùng giọng của bạn qua API cục bộ. |
-| **Riêng tư** | Không tài khoản, không đám mây. Chỉ cần mạng lần đầu để tải mô hình. |
+| **Riêng tư** | Không tài khoản, không đám mây: bản ghi và giọng nói không rời khỏi máy. App chỉ gửi mã máy đã băm và số phiên bản để đếm số máy và kiểm tra bản cập nhật. |
 
 ## Yêu cầu máy
 
