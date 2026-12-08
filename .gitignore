@@ -80,3 +80,6 @@ desktop.ini
 .idea/
 .vscode/
 *.swp
+
+# Server files for active.mrhuynh.net (shared admin): kept on this computer only, sent as a zip.
+/hosting/
