@@ -31,8 +31,8 @@ fn switching_the_language_leaves_no_text_in_the_old_one() {
     };
     let mut stale = Vec::new();
     for &(scene, apply) in super::all_scenes() {
-        let old = texts(render(Lang::Uk, apply));
-        let mut switched = render(Lang::Uk, apply);
+        let old = texts(render(Lang::Vi, apply));
+        let mut switched = render(Lang::Vi, apply);
         i18n::set_for_thread(Lang::En);
         super::shell::language_changed(&mut switched);
         let want = texts(render(Lang::En, apply));

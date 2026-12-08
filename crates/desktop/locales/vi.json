@@ -1766,5 +1766,14 @@
   "record.noise_original": "Bản gốc",
   "record.noise_removed": "Đã khử ồn",
   "record.noise_removing": "Đang khử tiếng ồn…",
-  "record.noise_not_removed": "Không thể khử tiếng ồn. Bản ghi âm được giữ nguyên."
+  "record.noise_not_removed": "Không thể khử tiếng ồn. Bản ghi âm được giữ nguyên.",
+  "nav.create": "Tạo",
+  "nav.clone": "Nhân bản giọng",
+  "nav.design": "Thiết kế giọng",
+  "nav.library": "Thư viện",
+  "nav.voices": "Thư viện giọng",
+  "nav.system": "Hệ thống",
+  "nav.settings": "Cài đặt",
+  "nav.about": "Thông tin và bản quyền",
+  "nav.by": "By Huỳnh Xuyên Sơn (Mr. Huỳnh)"
 }

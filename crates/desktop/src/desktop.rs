@@ -134,7 +134,7 @@ mod tests {
             assert!(prompt.starts_with("\"NSMicrophoneUsageDescription\" = \""), "{code}");
             assert!(plist.contains(&format!("<string>{code}</string>")), "{code}");
             if lang != Lang::En {
-                let locale = if lang == Lang::ZhHans { "zh_CN".to_owned() } else { code.replace('-', "_") };
+                let locale = code.replace('-', "_");
                 assert!(entry.contains(&format!("\nComment[{locale}]=")), "{code}");
             }
         }

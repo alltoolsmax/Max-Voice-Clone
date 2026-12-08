@@ -214,8 +214,9 @@ pub fn popover(
 }
 
 pub fn accent_glass(p: Palette, e: El) -> El {
-    let top = rune::oklcha(0.8, 0.1, 245.0, 0.9);
-    let bottom = rune::oklcha(0.66, 0.14, 250.0, 0.62);
+    // Teal, as Voice AI's primary buttons.
+    let top = rune::oklcha(0.84, 0.12, 182.0, 0.92);
+    let bottom = rune::oklcha(0.68, 0.12, 186.0, 0.7);
     let e = e
         .fill(p.lens.alpha(0.12))
         .gradient(top, bottom)

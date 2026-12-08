@@ -1830,5 +1830,14 @@
   "record.noise_original": "Original",
   "record.noise_removed": "No noise",
   "record.noise_removing": "Removing noise…",
-  "record.noise_not_removed": "The noise could not be removed. The recording stays as it was."
+  "record.noise_not_removed": "The noise could not be removed. The recording stays as it was.",
+  "nav.create": "Create",
+  "nav.clone": "Clone a voice",
+  "nav.design": "Design a voice",
+  "nav.library": "Library",
+  "nav.voices": "Voice library",
+  "nav.system": "System",
+  "nav.settings": "Settings",
+  "nav.about": "About and license",
+  "nav.by": "By Huỳnh Xuyên Sơn (Mr. Huỳnh)"
 }

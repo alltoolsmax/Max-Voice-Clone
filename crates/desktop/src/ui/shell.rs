@@ -1,7 +1,7 @@
 //! Screens never poll: background work reports through `events::post`, and `settle` reads only `AppState`.
 
 use super::components::{
-    Button, Tone, accent_glass, badge, glass_card, glass_edge, icon_button, icon_el, icons, status_dot, toast_stack,
+    Button, Tone, badge, glass_card, glass_edge, icon_button, icon_el, icons, status_dot, toast_stack,
 };
 use super::theme::{self, Palette, motion, radius, ty};
 use crate::audio::Player;
@@ -682,27 +682,16 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if !was_tight || right_full == 0.0 {
         right_full = right_now;
     }
-    let tabs_full = tab_widths(s, true, true).iter().sum::<f32>() + 8.0;
-    let tabs_names = tab_widths(s, false, true).iter().sum::<f32>() + 8.0;
-    let tabs_icons = tab_widths(s, true, false).iter().sum::<f32>() + 8.0;
+    // The screens are in the side bar now: the header holds only the brand and the right-hand pills.
     let fixed = left + trailing + 6.0 * 14.0 + 8.0;
-    let names_only = header_w < fixed + right_full + tabs_full;
-    let compact = header_w < fixed + right_full + tabs_names;
-    let tight = header_w < fixed + right_full + tabs_icons;
+    let tight = header_w < fixed + right_full;
     HEADER_FIT.set((tight, right_full));
     let right = trailing + right_now;
-    let tabs_now = if compact {
-        tabs_icons
-    } else if names_only {
-        tabs_names
-    } else {
-        tabs_full
-    };
-    let free = (header_w - left - trailing - 6.0 * 14.0 - tabs_now - right_now).max(0.0);
+    let free = (header_w - left - trailing - 6.0 * 14.0 - right_now).max(0.0);
     let balance = (right - left).clamp(-free, free);
-    let fit = HeaderFit { compact, names_only, tight, balance };
+    let fit = HeaderFit { tight, balance };
     let page = body_page(s, cx);
-    let mut body = col().key("body").w_full().grow(1.0).min_h(0.0).pt(14.0).gap(12.0);
+    let mut body = col().key("body").grow(1.0).min_w(0.0).h_full().min_h(0.0).pt(14.0).gap(12.0);
     if let Some(b) = super::update::banner(s, p) {
         body = body.child(b);
     }
@@ -750,7 +739,21 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dock =
         super::playbar::view(s, p, cx.layout_with(super::playbar::RAIL, |r| r), cx.env().scale, !overlays.is_empty());
     let mut root = el().key("root").w_full().h_full().fill(p.bg_top).child(background(p)).child(
-        col().key("chrome").w_full().h_full().child(header(s, p, insets, fit).cache()).child(body).children(dock),
+        col()
+            .key("chrome")
+            .w_full()
+            .h_full()
+            .child(header(s, p, insets, fit).cache())
+            .child(
+                row()
+                    .key("main")
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .children((s.screen != Screen::Onboarding).then(|| sidebar(s, p)))
+                    .child(body),
+            )
+            .children(dock),
     );
     let rounded = cfg!(target_os = "linux")
         && s.shell.caption_preview.is_none()
@@ -826,7 +829,7 @@ fn background(p: Palette) -> El {
     const fn field(_period: f32, phase: f32) -> f32 {
         0.55 + 0.35 * phase
     }
-    let a = 0.3;
+    let a = 0.1;
     let blob = |key: &'static str, c: Color, w: f32, h: f32, strength: f32| {
         let a = a * strength;
         el().key(key).size(w, h).inert().radial_gradient(
@@ -876,10 +879,6 @@ pub const HEADER_HEIGHT: f32 = 56.0;
 
 #[derive(Clone, Copy)]
 struct HeaderFit {
-    /// Tabs show icons only.
-    compact: bool,
-    /// Tabs show names only.
-    names_only: bool,
     /// The engine status shows only its dot.
     tight: bool,
     /// Right minus left side width: positive pads the left gap, negative the right one.
@@ -895,6 +894,7 @@ fn header(s: &AppState, p: Palette, insets: ChromeInsets, fit: HeaderFit) -> El 
         .window_drag()
         .child(mark)
         .child(text("Max Voice Clone").font(ty::TITLE).color(p.text))
+        .child(text("0979.007.367").font(ty::LABEL).color(p.accent))
         .child(super::update::version_button(s, p));
     let right = row()
         .key("right")
@@ -924,7 +924,7 @@ fn header(s: &AppState, p: Palette, insets: ChromeInsets, fit: HeaderFit) -> El 
                 .child(brand)
                 .child(el().key("header-pad-l").w(fit.balance.max(0.0)).h_full().window_drag())
                 .child(el().key("header-gap-l").grow(1.0).h_full().window_drag())
-                .child(if s.screen == Screen::Onboarding { el() } else { tabs(s, p, fit.compact, fit.names_only) })
+                .child(el().key("header-tabs-none"))
                 .child(el().key("header-gap-r").grow(1.0).h_full().window_drag())
                 .child(el().key("header-pad-r").w((-fit.balance).max(0.0)).h_full().window_drag())
                 .child(right),
@@ -946,28 +946,9 @@ fn header(s: &AppState, p: Palette, insets: ChromeInsets, fit: HeaderFit) -> El 
         )
 }
 
-const STEPS: [(Screen, &str, &rune::Icon); 4] = [
-    (Screen::Record, "Voice", &icons::MIC),
-    (Screen::Speak, "Speak", &icons::VOLUME),
-    (Screen::Redub, "Edit", &super::redub::ICON),
-    (Screen::Design, "Design", &super::design::ICON),
-];
-const TAB_ICON_W: f32 = 52.0;
-const TAB_PAD: f32 = 12.0;
-const TAB_GAP: f32 = 7.0;
-
 /// The tab that shows `screen`: Record and Train are both the Voice tab.
 fn tab_of(screen: Screen) -> Screen {
     if screen == Screen::Train { Screen::Record } else { screen }
-}
-
-fn tab_name(screen: Screen) -> String {
-    match screen {
-        Screen::Record | Screen::Train => t("tab.voice"),
-        Screen::Redub => t("tab.redub"),
-        Screen::Design => t("tab.design"),
-        _ => t("tab.speak"),
-    }
 }
 
 fn badge_label(badge: &super::train::Badge) -> String {
@@ -978,110 +959,105 @@ fn badge_label(badge: &super::train::Badge) -> String {
     }
 }
 
-/// Each tab as wide as its icon (with `icons`), name (with `names`) and the Voice tab's training badge.
-fn tab_widths(s: &AppState, icons: bool, names: bool) -> Vec<f32> {
-    let measure = |t: &str, style| rune::text::measure(t, &[], style, None).0;
-    STEPS
-        .iter()
-        .map(|(screen, ..)| {
-            if !names {
-                let badge = (*screen == Screen::Record).then(|| super::train::badge(s)).flatten();
-                // Paused shows only its icon here.
-                let pill = match badge {
-                    None => return TAB_ICON_W,
-                    Some(super::train::Badge::Paused { .. }) => 11.0,
-                    Some(b) => measure(&badge_label(&b), ty::CAPTION),
-                };
-                return (2.0 * TAB_PAD + 15.0 + 5.0 + 12.0 + pill).ceil();
-            }
-            let name = measure(&tab_name(*screen), ty::LABEL);
-            let badge = (*screen == Screen::Record && super::train::status_line(s).is_some())
-                .then(|| super::train::badge(s))
-                .flatten();
-            let w = match badge {
-                Some(b) => {
-                    let icon = if matches!(b, super::train::Badge::Paused { .. }) { 14.0 } else { 0.0 };
-                    let glyph = if icons { 15.0 + 5.0 } else { 0.0 };
-                    glyph + name + 5.0 + 12.0 + icon + measure(&badge_label(&b), ty::CAPTION)
-                }
-                None if icons => 15.0 + TAB_GAP + name,
-                None => name,
-            };
-            (w + 2.0 * TAB_PAD).ceil()
-        })
-        .collect()
+/// Width of the side bar that lists the screens (like Voice AI's menu).
+pub const SIDEBAR_W: f32 = 214.0;
+
+fn nav_heading(p: Palette, key: &'static str, title: String) -> El {
+    text(title.to_uppercase()).key(key).font(ty::OVERLINE).color(p.accent).px(14.0).pt(14.0).pb(6.0)
 }
 
-fn tabs(s: &AppState, p: Palette, compact: bool, names_only: bool) -> El {
-    let (h, pad) = (38.0, 4.0);
-    let widths = tab_widths(s, compact || !names_only, !compact);
-    let idx = STEPS.iter().position(|(sc, ..)| *sc == tab_of(s.screen));
-    let on_lens = p.on_accent;
-    let mut strip = row().key("tab-strip");
-    for (i, (screen, key, glyph)) in STEPS.iter().enumerate() {
-        let on = idx == Some(i);
-        let screen = *screen;
-        let name = tab_name(screen);
-        let ink = if on { on_lens } else { p.text_dim };
-        let mut tab = row()
-            .key(*key)
-            .role("tab")
-            .label(name.clone())
-            .checked(on)
-            .focusable(true)
-            .size(widths[i], h)
-            .gap(TAB_GAP)
-            .center()
-            .radius(h / 2.0)
-            .hover(if on { Color::TRANSPARENT } else { p.glass_hover })
-            .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                let to = match screen {
-                    Screen::Record if tab_of(s.screen) == Screen::Record => s.screen,
-                    Screen::Record => s.shell.voice_step,
-                    _ => screen,
-                };
-                set_screen(s, to);
-                tx.color_motion(motion::SCREEN);
-            })
-            .children((!names_only || compact).then(|| icon_el(glyph, 15.0, ink).a11y_hidden()))
-            .children((!compact).then(|| text(name.clone()).font(ty::LABEL).color(ink).a11y_hidden()));
-        if compact {
-            tab = tab.help(name);
+fn nav_item(
+    p: Palette,
+    key: &'static str,
+    glyph: &'static rune::Icon,
+    name: String,
+    on: bool,
+    badge: Option<El>,
+    press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let ink = if on { p.accent } else { p.text_dim };
+    row()
+        .key(key)
+        .role("tab")
+        .label(name.clone())
+        .checked(on)
+        .focusable(true)
+        .w_full()
+        .h(38.0)
+        .px(12.0)
+        .gap(10.0)
+        .center_y()
+        .radius(radius::CONTROL)
+        .fill(if on { p.accent.alpha(0.14) } else { Color::TRANSPARENT })
+        .hover(if on { p.accent.alpha(0.18) } else { p.glass_hover })
+        .motion(motion::UI)
+        .on_press_tx(press)
+        .child(icon_el(glyph, 16.0, ink).a11y_hidden())
+        .child(text(name).font(ty::LABEL).color(if on { p.text } else { p.text_dim }).grow(1.0).a11y_hidden())
+        .children(badge)
+}
+
+/// The screens as a vertical menu on the left, grouped as in Voice AI: create, library, system.
+fn sidebar(s: &AppState, p: Palette) -> El {
+    let current = tab_of(s.screen);
+    let go = |screen: Screen| {
+        move |s: &mut AppState, tx: &mut Tx| {
+            let to = match screen {
+                Screen::Record if tab_of(s.screen) == Screen::Record => s.screen,
+                Screen::Record => s.shell.voice_step,
+                _ => screen,
+            };
+            set_screen(s, to);
+            tx.color_motion(motion::SCREEN);
         }
-        if screen == Screen::Record
-            && let (Some(line), Some(badge)) = (super::train::status_line(s), super::train::badge(s))
-        {
-            tab = tab.gap(5.0).child(train_badge(p, &line, &badge, on, compact));
-        }
-        strip = strip.child(tab);
-    }
-    let i = idx.unwrap_or(0);
-    let lens = el()
-        .key("tab-indicator")
-        .size(widths[i], h)
-        .absolute(pad + widths[..i].iter().sum::<f32>(), pad)
-        .radius(h / 2.0)
-        .opacity(if idx.is_some() { 1.0 } else { 0.0 })
-        .motion(motion::BOUNCY)
-        .lead(motion::TAB_LEAD, motion::SCREEN)
-        .a11y_hidden();
-    let lens = accent_glass(p, lens);
-    let bar = el()
-        .key("tabs")
-        .size(widths.iter().sum::<f32>() + pad * 2.0, h + pad * 2.0)
-        .padding(pad)
-        .radius((h + pad * 2.0) / 2.0)
-        .fill(p.well)
-        .border_gradient(1.0, Color::BLACK.alpha(0.35), p.well_rim)
-        .box_shadow(rune::Shadow {
-            x: 0.0,
-            y: 2.0,
-            blur: 8.0,
-            spread: 0.0,
-            color: Color::BLACK.alpha(0.35),
-            inset: true,
-        });
-    bar.child(lens).child(strip)
+    };
+    let badge = match (super::train::status_line(s), super::train::badge(s)) {
+        (Some(line), Some(b)) => Some(train_badge(p, &line, &b, false, false)),
+        _ => None,
+    };
+    let items = col()
+        .key("nav-items")
+        .w_full()
+        .gap(2.0)
+        .px(8.0)
+        .child(nav_heading(p, "nav-h-create", t("nav.create")))
+        .child(nav_item(p, "nav-voice", &icons::MIC, t("nav.clone"), current == Screen::Record, badge, go(Screen::Record)))
+        .child(nav_item(p, "nav-speak", &icons::VOLUME, t("tab.speak"), current == Screen::Speak, None, go(Screen::Speak)))
+        .child(nav_item(p, "nav-redub", &super::redub::ICON, t("tab.redub"), current == Screen::Redub, None, go(Screen::Redub)))
+        .child(nav_item(p, "nav-design", &super::design::ICON, t("nav.design"), current == Screen::Design, None, go(Screen::Design)))
+        .child(nav_heading(p, "nav-h-library", t("nav.library")))
+        .child(nav_item(p, "nav-voices", &icons::USER, t("nav.voices"), current == Screen::Voices, None, go(Screen::Voices)))
+        .child(nav_heading(p, "nav-h-system", t("nav.system")))
+        .child(nav_item(p, "nav-settings", &icons::SLIDERS, t("nav.settings"), false, None, |s: &mut AppState, _tx: &mut Tx| {
+            super::settings::open(s)
+        }))
+        .child(nav_item(p, "nav-about", &icons::HELP, t("nav.about"), false, None, |s: &mut AppState, _tx: &mut Tx| {
+            super::update::open_dialog(s, None)
+        }));
+    let footer = col()
+        .key("nav-footer")
+        .w_full()
+        .px(20.0)
+        .pb(14.0)
+        .gap(2.0)
+        .child(text(t("nav.by")).font(ty::CAPTION).color(p.text_faint))
+        .child(text("Zalo 0979 007 367 · mrhuynh.net").font(ty::CAPTION).color(p.accent));
+    col()
+        .key("sidebar")
+        .w(SIDEBAR_W)
+        .h_full()
+        .min_h(0.0)
+        .fill(p.glass)
+        .child(col().key("nav-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(items))
+        .child(footer)
+        .child(
+            el().key("sidebar-rim")
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .w(1.0)
+                .inert()
+                .fill(p.rim_bottom.alpha(0.5)),
+        )
+        .cache()
 }
 
 fn train_badge(p: Palette, line: &str, badge: &super::train::Badge, on_lens: bool, compact: bool) -> El {
@@ -1313,9 +1289,7 @@ fn flag(s: &ShellState, lang: Lang) -> El {
 fn language_pill(s: &AppState, p: Palette) -> El {
     let open = s.shell.language_menu_open;
     let lang = i18n::lang();
-    // "UK" reads as Britain beside the Ukrainian flag; Ukrainian sites write UA.
-    let short =
-        if lang == Lang::Uk { "UA".into() } else { lang.code().split('-').next().unwrap_or_default().to_uppercase() };
+    let short = lang.code().to_uppercase();
     let chip = row()
         .key("language-pill")
         .role("button")

@@ -8,7 +8,7 @@ import functools
 import json
 from pathlib import Path
 
-LANGUAGES = ("en", "uk", "ru", "de", "fr", "es", "it", "ja", "zh-Hans", "pt-BR", "ko", "hi", "tr", "pl", "id", "vi")
+LANGUAGES = ("en", "vi")
 DEFAULT = "en"
 LOCALES = Path(__file__).absolute().parent / "locales"
 

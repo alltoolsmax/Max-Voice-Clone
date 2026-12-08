@@ -1154,7 +1154,7 @@ mod tests {
 
     #[test]
     fn step_names_follow_the_app_language() {
-        crate::i18n::set_for_thread(crate::i18n::Lang::Uk);
+        crate::i18n::set_for_thread(crate::i18n::Lang::Vi);
         let step = |id: &str| Step {
             id: id.into(),
             label: "from setup".into(),

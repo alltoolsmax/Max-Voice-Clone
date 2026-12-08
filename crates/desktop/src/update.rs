@@ -179,23 +179,9 @@ pub fn releases() -> Result<Vec<Release>, Failure> {
 
 /// The `CHANGELOG_<XX>.md` suffix, as in `docs/readme`; `None` for English.
 fn changelog_suffix(lang: Lang) -> Option<&'static str> {
-    Some(match lang {
-        Lang::En | Lang::Vi => return None,
-        Lang::Uk => "UK",
-        Lang::Ru => "RU",
-        Lang::De => "DE",
-        Lang::Fr => "FR",
-        Lang::Es => "ES",
-        Lang::It => "IT",
-        Lang::Ja => "JA",
-        Lang::ZhHans => "CN",
-        Lang::PtBr => "PT",
-        Lang::Ko => "KO",
-        Lang::Hi => "HI",
-        Lang::Tr => "TR",
-        Lang::Pl => "PL",
-        Lang::Id => "ID",
-    })
+    match lang {
+        Lang::En | Lang::Vi => None,
+    }
 }
 
 /// Each language's changelog, fetched at most once per run; a failed fetch is kept as `None`.

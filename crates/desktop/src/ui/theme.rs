@@ -51,36 +51,36 @@ impl Palette {
         let dec = |v: u8| rune::color::srgb_decode(f32::from(v) / 255.0);
         let rgb = |r: u8, g: u8, b: u8, a: f32| Color { r: dec(r), g: dec(g), b: dec(b), a };
         let hex = |h: u32| rgb((h >> 16) as u8, (h >> 8) as u8, h as u8, 1.0);
-        let accent = hex(0xA5B8FF);
-        let line = |a: f32| rgb(215, 210, 255, a);
+        let accent = hex(0x2DD4BF);
+        let line = |a: f32| rgb(148, 163, 184, a);
         Palette {
-            bg_top: hex(0x0E1030),
-            bg_bottom: hex(0x070818),
-            aurora: [hex(0x6FD6FF), hex(0x8B6CFF), hex(0xE06BEB), hex(0x2F5BEA)],
-            glass: rgb(14, 16, 40, 0.58),
-            glass_top: rgb(110, 90, 200, 0.12),
-            glass_bottom: rgb(5, 4, 18, 0.3),
+            bg_top: hex(0x0B1324),
+            bg_bottom: hex(0x020617),
+            aurora: [hex(0x2DD4BF), hex(0x0EA5E9), hex(0x14B8A6), hex(0x1E40AF)],
+            glass: rgb(15, 23, 42, 0.86),
+            glass_top: rgb(30, 41, 59, 0.22),
+            glass_bottom: rgb(2, 6, 23, 0.3),
             glass_hover: accent.alpha(0.12),
             glass_press: accent.alpha(0.2),
-            rim_top: rgb(220, 215, 255, 0.4),
+            rim_top: rgb(148, 163, 184, 0.32),
             rim_bottom: line(0.07),
-            sheen: rgb(235, 245, 255, 0.45),
-            well: rgb(18, 18, 48, 0.7),
+            sheen: rgb(226, 232, 240, 0.3),
+            well: rgb(2, 6, 23, 0.55),
             well_rim: line(0.1),
-            text: hex(0xF2F6FB),
-            text_dim: hex(0xB7B9D6),
-            text_faint: hex(0x9095B5),
-            on_accent: hex(0x0A0A24),
+            text: hex(0xF1F5F9),
+            text_dim: hex(0xA8B8CE),
+            text_faint: hex(0x7C8BA1),
+            on_accent: hex(0x042F2B),
             accent,
-            accent_top: hex(0xC2D0FF),
-            accent_bottom: hex(0x7B8CFF),
-            accent_glow: hex(0x8B6CFF).alpha(0.45),
+            accent_top: hex(0x5EEAD4),
+            accent_bottom: hex(0x14B8A6),
+            accent_glow: hex(0x2DD4BF).alpha(0.35),
             ok: hex(0x6FD08C),
             warn: hex(0xFFD27A),
             bad: hex(0xFF7A85),
             shadow: Color::BLACK.alpha(0.55),
             shadow_soft: Color::BLACK.alpha(0.35),
-            highlight: rgb(215, 205, 255, 0.2),
+            highlight: rgb(148, 163, 184, 0.16),
             lens: accent.alpha(0.3),
         }
     }
@@ -114,9 +114,7 @@ pub mod motion {
     pub const UI: Spring = Spring::new(0.16, 0.0);
     pub const SNAP: Spring = Spring::new(0.22, 0.0);
     pub const SOFT: Spring = Spring::new(0.45, 0.0);
-    pub const BOUNCY: Spring = Spring::new(0.4, 0.2);
     // A tab switch: Rune's default fade (0.3 s) kept a 4K window drawing for 0.7 s, its last 0.3 s invisible.
     pub const SCREEN: Spring = Spring::new(0.1, 0.0);
     pub const SCREEN_EXIT: Spring = Spring::new(0.08, 0.0);
-    pub const TAB_LEAD: Spring = Spring::new(0.13, 0.0);
 }

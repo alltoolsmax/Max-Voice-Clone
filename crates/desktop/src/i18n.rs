@@ -5,128 +5,42 @@ use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
-    En,
-    Uk,
-    Ru,
-    De,
-    Fr,
-    Es,
-    It,
-    Ja,
-    ZhHans,
-    PtBr,
-    Ko,
-    Hi,
-    Tr,
-    Pl,
-    Id,
     Vi,
+    En,
 }
 
 /// settings.json key of the chosen language.
 pub const SAVED_KEY: &str = "ui_language";
 
 impl Lang {
-    pub const ALL: [Lang; 16] = [
-        Lang::Vi,
-        Lang::En,
-        Lang::Uk,
-        Lang::Ru,
-        Lang::De,
-        Lang::Fr,
-        Lang::Es,
-        Lang::It,
-        Lang::Ja,
-        Lang::ZhHans,
-        Lang::PtBr,
-        Lang::Ko,
-        Lang::Hi,
-        Lang::Tr,
-        Lang::Pl,
-        Lang::Id,
-    ];
+    /// In this order on the language menu; `lang as usize` indexes `ALL` (and the flag images loaded from it).
+    pub const ALL: [Lang; 2] = [Lang::Vi, Lang::En];
 
     pub fn code(self) -> &'static str {
         match self {
-            Lang::En => "en",
-            Lang::Uk => "uk",
-            Lang::Ru => "ru",
-            Lang::De => "de",
-            Lang::Fr => "fr",
-            Lang::Es => "es",
-            Lang::It => "it",
-            Lang::Ja => "ja",
-            Lang::ZhHans => "zh-Hans",
-            Lang::PtBr => "pt-BR",
-            Lang::Ko => "ko",
-            Lang::Hi => "hi",
-            Lang::Tr => "tr",
-            Lang::Pl => "pl",
-            Lang::Id => "id",
             Lang::Vi => "vi",
+            Lang::En => "en",
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Lang::En => "English",
-            Lang::Uk => "Українська",
-            Lang::Ru => "Русский",
-            Lang::De => "Deutsch",
-            Lang::Fr => "Français",
-            Lang::Es => "Español",
-            Lang::It => "Italiano",
-            Lang::Ja => "日本語",
-            Lang::ZhHans => "简体中文",
-            Lang::PtBr => "Português",
-            Lang::Ko => "한국어",
-            Lang::Hi => "हिन्दी",
-            Lang::Tr => "Türkçe",
-            Lang::Pl => "Polski",
-            Lang::Id => "Bahasa Indonesia",
             Lang::Vi => "Tiếng Việt",
+            Lang::En => "English",
         }
     }
 
     pub fn flag(self) -> &'static [u8] {
         match self {
-            Lang::En => include_bytes!("../assets/flags/en.png"),
-            Lang::Uk => include_bytes!("../assets/flags/uk.png"),
-            Lang::Ru => include_bytes!("../assets/flags/ru.png"),
-            Lang::De => include_bytes!("../assets/flags/de.png"),
-            Lang::Fr => include_bytes!("../assets/flags/fr.png"),
-            Lang::Es => include_bytes!("../assets/flags/es.png"),
-            Lang::It => include_bytes!("../assets/flags/it.png"),
-            Lang::Ja => include_bytes!("../assets/flags/ja.png"),
-            Lang::ZhHans => include_bytes!("../assets/flags/zh-Hans.png"),
-            Lang::PtBr => include_bytes!("../assets/flags/pt-BR.png"),
-            Lang::Ko => include_bytes!("../assets/flags/ko.png"),
-            Lang::Hi => include_bytes!("../assets/flags/hi.png"),
-            Lang::Tr => include_bytes!("../assets/flags/tr.png"),
-            Lang::Pl => include_bytes!("../assets/flags/pl.png"),
-            Lang::Id => include_bytes!("../assets/flags/id.png"),
             Lang::Vi => include_bytes!("../assets/flags/vi.png"),
+            Lang::En => include_bytes!("../assets/flags/en.png"),
         }
     }
 
     pub(crate) fn source(self) -> &'static str {
         match self {
-            Lang::En => include_str!("../locales/en.json"),
-            Lang::Uk => include_str!("../locales/uk.json"),
-            Lang::Ru => include_str!("../locales/ru.json"),
-            Lang::De => include_str!("../locales/de.json"),
-            Lang::Fr => include_str!("../locales/fr.json"),
-            Lang::Es => include_str!("../locales/es.json"),
-            Lang::It => include_str!("../locales/it.json"),
-            Lang::Ja => include_str!("../locales/ja.json"),
-            Lang::ZhHans => include_str!("../locales/zh-Hans.json"),
-            Lang::PtBr => include_str!("../locales/pt-BR.json"),
-            Lang::Ko => include_str!("../locales/ko.json"),
-            Lang::Hi => include_str!("../locales/hi.json"),
-            Lang::Tr => include_str!("../locales/tr.json"),
-            Lang::Pl => include_str!("../locales/pl.json"),
-            Lang::Id => include_str!("../locales/id.json"),
             Lang::Vi => include_str!("../locales/vi.json"),
+            Lang::En => include_str!("../locales/en.json"),
         }
     }
 
@@ -134,25 +48,16 @@ impl Lang {
         Lang::ALL.into_iter().find(|lang| lang.code() == code)
     }
 
-    /// The language of a system locale such as `uk-UA` or `pt_PT.UTF-8`; English when none of the 15.
+    /// The language of a system locale such as `vi-VN` or `en_US.UTF-8`; Vietnamese when it is not English.
     pub fn from_locale(locale: &str) -> Lang {
         let language = locale.split(['-', '_', '.']).next().unwrap_or("").to_ascii_lowercase();
-        Lang::ALL.into_iter().find(|lang| lang.code().split('-').next() == Some(language.as_str())).unwrap_or(Lang::En)
+        if language == "en" { Lang::En } else { Lang::Vi }
     }
 
     /// The plural category of `n` in this language (CLDR cardinal rules for whole numbers).
     pub fn plural(self, n: u64) -> &'static str {
-        let (n10, n100) = (n % 10, n % 100);
-        let few = (2..=4).contains(&n10) && !(12..=14).contains(&n100);
         match self {
-            Lang::Uk | Lang::Ru if n10 == 1 && n100 != 11 => "one",
-            Lang::Uk | Lang::Ru if few => "few",
-            Lang::Uk | Lang::Ru => "many",
-            Lang::Pl if n == 1 => "one",
-            Lang::Pl if few => "few",
-            Lang::Pl => "many",
-            Lang::Fr | Lang::PtBr | Lang::Hi if n <= 1 => "one",
-            Lang::En | Lang::De | Lang::Es | Lang::It | Lang::Tr if n == 1 => "one",
+            Lang::En if n == 1 => "one",
             _ => "other",
         }
     }
@@ -490,29 +395,20 @@ mod tests {
 
     #[test]
     fn plural_rules() {
-        assert_eq!(
-            [1, 2, 5, 11, 21, 22, 25].map(|n| Lang::Uk.plural(n)),
-            ["one", "few", "many", "many", "one", "few", "many"]
-        );
-        assert_eq!([1, 2, 5, 12, 22, 0].map(|n| Lang::Pl.plural(n)), ["one", "few", "many", "many", "few", "many"]);
-        assert_eq!([0, 1, 2].map(|n| Lang::Fr.plural(n)), ["one", "one", "other"]);
         assert_eq!([0, 1, 2].map(|n| Lang::En.plural(n)), ["other", "one", "other"]);
-        assert_eq!([1, 2].map(|n| Lang::Ja.plural(n)), ["other", "other"]);
+        assert_eq!([0, 1, 2].map(|n| Lang::Vi.plural(n)), ["other", "other", "other"]);
     }
 
     #[test]
     fn locales_map_to_languages() {
-        assert_eq!(Lang::from_locale("uk-UA"), Lang::Uk);
-        assert_eq!(Lang::from_locale("pt_PT.UTF-8"), Lang::PtBr);
-        assert_eq!(Lang::from_locale("zh-CN"), Lang::ZhHans);
-        assert_eq!(Lang::from_locale("ja"), Lang::Ja);
-        assert_eq!(Lang::from_locale("sv-SE"), Lang::En);
-        assert_eq!(Lang::from_locale(""), Lang::En);
+        assert_eq!(Lang::from_locale("vi-VN"), Lang::Vi);
+        assert_eq!(Lang::from_locale("en_US.UTF-8"), Lang::En);
+        assert_eq!(Lang::from_locale("sv-SE"), Lang::Vi);
     }
 
     #[test]
     fn missing_text_falls_back_to_english_then_the_key() {
-        let texts = Texts::new(Lang::Uk);
+        let texts = Texts::new(Lang::Vi);
         assert_eq!(texts.get("no.such.key"), "no.such.key");
     }
 }
