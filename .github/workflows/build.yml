@@ -1,3 +1,4 @@
+# Max Voice Clone: build installers (Windows, Linux, macOS)
 name: Build installers
 
 on:
